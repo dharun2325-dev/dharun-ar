@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AR Gesture Player</title>
+<style>
+  :root {
+    --glass: rgba(30, 36, 48, 0.38);
+    --glass-btn: rgba(255, 255, 255, 0.14);
+    --edge: rgba(255, 255, 255, 0.30);
+    --text: #ffffff;
+    --muted: rgba(255, 255, 255, 0.72);
+    --accent: #7cf0c8;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: #0b0e12;
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    overflow: hidden;
+    user-select: none;
+  }
+  #video, #hand {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  #video { z-index: 0; }
+  #hand { z-index: 1; pointer-events: none; }
+  [hidden] { display: none !important; }
+
+  .glass {
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(26px) saturate(1.6);
+    backdrop-filter: blur(26px) saturate(1.6);
+    border: 1px solid var(--edge);
+    box-shadow: 0 24px 60px rgba(0,0,0,0.38), inset 0 1px 0 rgba(255,255,255,0.35);
+    text-shadow: 0 1px 6px rgba(0,0,0,0.35);
+  }
+
+  #pill {
+    position: fixed;
+    z-index: 3;
+    top: calc(env(safe-area-inset-top) + 10px);
+    left: 50%;
+    transform: translateX(-50%);
+    max-width: calc(100vw - 24px);
+    padding: 8px 16px;
+    border-radius: 999px;
+    font-size: 0.85rem;
+    text-align: center;
+  }
+
+  #stage {
+    position: fixed;
+    z-index: 2;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: calc(env(safe-area-inset-top) + 54px) 12px calc(env(safe-area-inset-bottom) + 12px);
+    perspective: 900px;
+    pointer-events: none;
+  }
+  .win {
+    width: 100%;
+    max-width: 460px;
+    border-radius: 32px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    transition: transform 0.18s linear;
+    transform-origin: center;
+    pointer-events: auto;
+  }
+
+  button, [data-dwell] { font: inherit; color: inherit; }
+  button {
+    border: 0;
+    border-radius: 18px;
+    background: var(--glass-btn);
+    border: 1px solid rgba(255,255,255,0.18);
+    font-weight: 600;
+    font-size: 1rem;
+    min-height: 54px;
+    cursor: pointer;
+    text-shadow: inherit;
+  }
+  button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+  [data-dwell] {
+    position: relative;
+    overflow: hidden;
+    transition: transform 0.15s ease, box-shadow 0.15s ease;
+  }
+  [data-dwell]:not([data-dwell="seek"])::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: rgba(255, 255, 255, 0.42);
+    transform-origin: left;
+    transform: scaleX(var(--p, 0));
+    pointer-events: none;
+  }
+  [data-dwell].hot { transform: scale(1.05); box-shadow: 0 10px 26px rgba(0,0,0,0.35); }
+
+  /* Player window */
+  #art {
+    align-self: center;
+    width: min(44vw, 22vh);
+    aspect-ratio: 1;
+    border-radius: 24px;
+    box-shadow: 0 14px 34px rgba(0,0,0,0.4);
+  }
+  #title { font-size: 1.25rem; font-weight: 700; text-align: center; }
+  #artist { color: var(--muted); text-align: center; margin-top: 2px; }
+  #seek { position: relative; height: 54px; border-radius: 18px; background: var(--glass-btn); border: 1px solid rgba(255,255,255,0.18); }
+  #seekTrack { position: absolute; left: 14px; right: 14px; top: 24px; height: 6px; border-radius: 3px; background: rgba(255,255,255,0.3); }
+  #seekFill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; border-radius: 3px; background: #fff; }
+  #seekThumb { position: absolute; top: -9px; left: 0; width: 24px; height: 24px; margin-left: -12px; border-radius: 50%; background: #fff; box-shadow: 0 2px 8px rgba(0,0,0,0.4); }
+  #times { display: flex; justify-content: space-between; font-size: 0.85rem; color: var(--muted); padding: 4px 4px 0; }
+  #controls { display: grid; grid-template-columns: 1fr 1fr 1.3fr 1fr 1fr; gap: 8px; }
+  #controls button { min-height: 64px; }
+  #playBtn { background: rgba(255,255,255,0.92); color: #10151c; text-shadow: none; }
+
+  /* Search window */
+  #topRow { display: grid; grid-template-columns: 88px 1fr; gap: 8px; }
+  #field { background: var(--glass-btn); border: 1px solid rgba(255,255,255,0.18); border-radius: 18px; min-height: 54px; padding: 0 14px; display: flex; align-items: center; font-size: 1.2rem; overflow: hidden; white-space: pre; }
+  #field.empty { color: var(--muted); }
+  #keys { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+  #keys button { min-height: 46px; padding: 0; font-size: 1.1rem; text-transform: uppercase; border-radius: 14px; }
+  #keys button.small { font-size: 0.78rem; text-transform: none; }
+  #results { display: flex; flex-direction: column; gap: 6px; }
+  #results button { text-align: left; padding: 6px 14px; min-height: 52px; }
+  #results small { display: block; color: var(--muted); font-weight: 400; }
+  #noresults { color: var(--muted); padding: 8px 4px; }
+
+  #startWrap { position: fixed; z-index: 4; left: 0; right: 0; bottom: calc(env(safe-area-inset-bottom) + 16px); display: flex; justify-content: center; }
+  #start { padding: 0 28px; min-height: 56px; border-radius: 999px; background: rgba(255,255,255,0.92); color: #10151c; text-shadow: none; }
+
+  /* Cursor */
+  #cursor { position: fixed; left: 0; top: 0; width: 60px; height: 60px; pointer-events: none; z-index: 10; display: none; }
+  #cursor circle.track { fill: none; stroke: rgba(255,255,255,0.4); stroke-width: 4; }
+  #cursor circle.prog { fill: none; stroke: #fff; stroke-width: 5; stroke-linecap: round; stroke-dasharray: 138.2; stroke-dashoffset: 138.2; transform: rotate(-90deg); transform-origin: 30px 30px; }
+  #cursor circle.dot { fill: rgba(255,255,255,0.95); stroke: rgba(0,0,0,0.35); stroke-width: 2; }
+</style>
+</head>
+<body>
+  <video id="video" playsinline muted></video>
+  <canvas id="hand"></canvas>
+
+  <div id="pill" class="glass">Hold the phone with one hand. Point with the other in front of the back camera.</div>
+
+  <div id="stage">
+    <section id="playerView" class="win glass">
+      <div id="art"></div>
+      <div>
+        <div id="title"></div>
+        <div id="artist"></div>
+      </div>
+      <div>
+        <div id="seek" data-dwell="seek" data-action="seek">
+          <div id="seekTrack"><div id="seekFill"></div><div id="seekThumb"></div></div>
+        </div>
+        <div id="times"><span id="pos">0:00</span><span id="dur">0:00</span></div>
+      </div>
+      <div id="controls">
+        <button data-dwell data-action="back10">-10s</button>
+        <button data-dwell data-action="prev">Prev</button>
+        <button id="playBtn" data-dwell data-action="play">Play</button>
+        <button data-dwell data-action="next">Next</button>
+        <button data-dwell data-action="fwd10">+10s</button>
+      </div>
+      <button data-dwell data-action="search">Search songs</button>
+    </section>
+
+    <section id="searchView" class="win glass" hidden>
+      <div id="topRow">
+        <button data-dwell data-action="back">Back</button>
+        <div id="field" class="empty">Type a song name</div>
+      </div>
+      <div id="keys"></div>
+      <div id="results"></div>
+    </section>
+  </div>
+
+  <div id="startWrap"><button id="start" class="glass">Start camera</button></div>
+
+  <svg id="cursor" viewBox="0 0 60 60" aria-hidden="true">
+    <circle class="track" cx="30" cy="30" r="22"></circle>
+    <circle class="prog" cx="30" cy="30" r="22"></circle>
+    <circle class="dot" cx="30" cy="30" r="6"></circle>
+  </svg>
+
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3.1675466862/camera_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils@0.3.1675466124/drawing_utils.js" crossorigin="anonymous"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/hands.js" crossorigin="anonymous"></script>
+  <script>
+    // ---------- Settings you can tune ----------
+    const DWELL_MS = 800;     // how long to hold still to click
+    const JITTER_PX = 40;     // small shakes inside this radius are ignored
+    const SMOOTHING = 0.3;    // 0 to 1. Lower = smoother but laggier cursor
+    const SEEK_REARM_PX = 60; // after a seek, move this far to seek again
+    const TILT_DEG = 6;       // how much the glass window leans toward your finger
+    const FACING = 'environment'; // 'environment' = back camera, 'user' = front camera
+
+    // ---------- Fake songs (replaced by Spotify later) ----------
+    const SONGS = [
+      { title: 'Midnight Drive',   artist: 'Neon Harbor',   dur: 222, hue: 265 },
+      { title: 'Paper Planes',     artist: 'Aria Vale',     dur: 198, hue: 200 },
+      { title: 'Golden Hour Radio',artist: 'The Lanterns',  dur: 245, hue: 35 },
+      { title: 'Slow Motion',      artist: 'Kiran Rao',     dur: 211, hue: 330 },
+      { title: 'Monsoon Nights',   artist: 'Veena and Co',  dur: 252, hue: 170 },
+      { title: 'Coffee Break',     artist: 'Lofi Lane',     dur: 167, hue: 20 },
+      { title: 'Run It Back',      artist: 'Dex Morgan',    dur: 189, hue: 0 },
+      { title: 'Blue Hour',        artist: 'Sora',          dur: 235, hue: 225 }
+    ];
+
+    let track = 0, pos = 0, playing = false, view = 'player', query = '';
+    const $ = (id) => document.getElementById(id);
+    const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+    const fmt = (s) => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+
+    function renderPlayer() {
+      const s = SONGS[track];
+      $('title').textContent = s.title;
+      $('artist').textContent = s.artist;
+      $('art').style.background = 'linear-gradient(135deg, hsl(' + s.hue + ',75%,60%), hsl(' + ((s.hue + 50) % 360) + ',60%,28%))';
+      $('dur').textContent = fmt(s.dur);
+      $('playBtn').textContent = playing ? 'Pause' : 'Play';
+      renderProgress();
+    }
+    function renderProgress() {
+      const f = clamp(pos / SONGS[track].dur);
+      $('seekFill').style.width = (f * 100) + '%';
+      $('seekThumb').style.left = (f * 100) + '%';
+      $('pos').textContent = fmt(pos);
+    }
+    function matches() {
+      const q = query.trim().toLowerCase();
+      return SONGS.map((s, i) => ({ s, i })).filter(({ s }) =>
+        !q || s.title.toLowerCase().includes(q) || s.artist.toLowerCase().includes(q));
+    }
+    function renderSearch() {
+      const f = $('field');
+      f.textContent = query || 'Type a song name';
+      f.classList.toggle('empty', !query);
+      const res = $('results');
+      res.innerHTML = '';
+      const list = matches().slice(0, 3);
+      if (!list.length) {
+        const n = document.createElement('div');
+        n.id = 'noresults';
+        n.textContent = 'No songs match. Use delete to edit.';
+        res.appendChild(n);
+        return;
+      }
+      list.forEach(({ s, i }) => {
+        const b = document.createElement('button');
+        b.dataset.dwell = '1';
+        b.dataset.action = 'pick:' + i;
+        b.innerHTML = s.title + '<small>' + s.artist + '</small>';
+        res.appendChild(b);
+      });
+    }
+    function buildKeys() {
+      const keys = $('keys');
+      'abcdefghijklmnopqrstuvwxyz'.split('').concat(['space', 'del']).forEach((k) => {
+        const b = document.createElement('button');
+        b.dataset.dwell = '1';
+        b.dataset.action = 'key:' + k;
+        if (k === 'space') { b.textContent = 'space'; b.className = 'small'; }
+        else if (k === 'del') { b.textContent = 'delete'; b.className = 'small'; }
+        else b.textContent = k;
+        keys.appendChild(b);
+      });
+    }
+    function setView(v) {
+      view = v;
+      $('playerView').hidden = v !== 'player';
+      $('searchView').hidden = v !== 'search';
+      if (v === 'search') { query = ''; renderSearch(); } else renderPlayer();
+    }
+    function playTrack(i) { track = (i + SONGS.length) % SONGS.length; pos = 0; playing = true; renderPlayer(); }
+
+    function act(el, x) {
+      const a = el.dataset.action;
+      if (!a) return;
+      if (a === 'play') { playing = !playing; renderPlayer(); }
+      else if (a === 'next') playTrack(track + 1);
+      else if (a === 'prev') playTrack(track - 1);
+      else if (a === 'back10') { pos = Math.max(0, pos - 10); renderProgress(); }
+      else if (a === 'fwd10') { pos = Math.min(SONGS[track].dur - 1, pos + 10); renderProgress(); }
+      else if (a === 'search') setView('search');
+      else if (a === 'back') setView('player');
+      else if (a === 'seek') {
+        const r = $('seekTrack').getBoundingClientRect();
+        pos = clamp((x - r.left) / r.width) * SONGS[track].dur;
+        renderProgress();
+      }
+      else if (a.startsWith('pick:')) { playTrack(Number(a.slice(5))); setView('player'); }
+      else if (a.startsWith('key:')) {
+        const k = a.slice(4);
+        if (k === 'del') query = query.slice(0, -1);
+        else if (k === 'space') query += ' ';
+        else query += k;
+        renderSearch();
+      }
+    }
+    document.addEventListener('click', (e) => {
+      const el = e.target.closest('[data-action]');
+      if (el) act(el, e.clientX);
+    });
+
+    setInterval(() => {
+      if (!playing) return;
+      pos += 0.25;
+      if (pos >= SONGS[track].dur) playTrack(track + 1);
+      else renderProgress();
+    }, 250);
+
+    // ---------- Cursor + dwell click ----------
+    const cursorEl = $('cursor');
+    const progCircle = cursorEl.querySelector('.prog');
+    const CIRC = 138.2;
+    const cursor = { x: -100, y: -100, visible: false };
+    const dwell = { el: null, t: 0, sx: 0, sy: 0, locked: false, lx: 0, ly: 0 };
+    let hotEl = null;
+
+    function setHot(el, p) {
+      if (hotEl && hotEl !== el) { hotEl.style.setProperty('--p', 0); hotEl.classList.remove('hot'); }
+      hotEl = el;
+      if (el) { el.style.setProperty('--p', p); el.classList.toggle('hot', p > 0); }
+      progCircle.style.strokeDashoffset = CIRC * (1 - p);
+    }
+    function tiltWindows() {
+      const wins = document.querySelectorAll('.win');
+      let t = 'none';
+      if (cursor.visible) {
+        const ry = (cursor.x / window.innerWidth - 0.5) * TILT_DEG * 2;
+        const rx = -(cursor.y / window.innerHeight - 0.5) * TILT_DEG * 2;
+        t = 'rotateX(' + rx.toFixed(2) + 'deg) rotateY(' + ry.toFixed(2) + 'deg)';
+      }
+      wins.forEach((w) => { w.style.transform = t; });
+    }
+
+    function tick(now) {
+      requestAnimationFrame(tick);
+      tiltWindows();
+      if (!cursor.visible) {
+        cursorEl.style.display = 'none';
+        dwell.el = null; dwell.locked = false; setHot(null, 0);
+        return;
+      }
+      cursorEl.style.display = 'block';
+      cursorEl.style.transform = 'translate(' + (cursor.x - 30) + 'px,' + (cursor.y - 30) + 'px)';
+
+      const hit = document.elementFromPoint(cursor.x, cursor.y);
+      const el = hit ? hit.closest('[data-dwell]') : null;
+
+      if (dwell.locked) {
+        const moved = Math.hypot(cursor.x - dwell.lx, cursor.y - dwell.ly);
+        const seekRearm = dwell.el && dwell.el.dataset.dwell === 'seek' && moved > SEEK_REARM_PX;
+        if (el === dwell.el && !seekRearm) { setHot(null, 0); return; }
+        dwell.locked = false;
+        dwell.el = null;
+      }
+      if (!el) { dwell.el = null; setHot(null, 0); return; }
+
+      const shook = Math.hypot(cursor.x - dwell.sx, cursor.y - dwell.sy) > JITTER_PX;
+      if (el !== dwell.el || shook) {
+        dwell.el = el; dwell.t = now; dwell.sx = cursor.x; dwell.sy = cursor.y;
+      }
+      const p = clamp((now - dwell.t) / DWELL_MS);
+      setHot(el, p);
+      if (p >= 1) {
+        act(el, cursor.x);
+        dwell.locked = true; dwell.lx = cursor.x; dwell.ly = cursor.y;
+        setHot(null, 0);
+      }
+    }
+
+    // ---------- Hand tracking on the camera feed ----------
+    const video = $('video');
+    const canvas = $('hand');
+    const ctx = canvas.getContext('2d');
+    const pill = $('pill');
+    let camOn = false;
+    let lastSeen = 0;
+
+    function sizeCanvas() { canvas.width = window.innerWidth; canvas.height = window.innerHeight; }
+    window.addEventListener('resize', sizeCanvas);
+    sizeCanvas();
+
+    // Match the camera picture, which is cropped to fill the screen
+    function toScreen(nx, ny) {
+      const W = window.innerWidth, H = window.innerHeight;
+      const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
+      const scale = Math.max(W / vw, H / vh);
+      const offX = (W - vw * scale) / 2;
+      const offY = (H - vh * scale) / 2;
+      return { x: nx * vw * scale + offX, y: ny * vh * scale + offY };
+    }
+
+    function onResults(results) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const now = performance.now();
+
+      if (!results.multiHandLandmarks || !results.multiHandLandmarks.length) {
+        if (now - lastSeen > 300) cursor.visible = false;
+        pill.textContent = 'No hand found. Point one finger at the back camera.';
+        return;
+      }
+      lastSeen = now;
+      const lm = results.multiHandLandmarks[0];
+      const pts = lm.map((p) => toScreen(p.x, p.y));
+
+      // Soft hand skeleton so you can see what is being tracked
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+      HAND_CONNECTIONS.forEach(([a, b]) => {
+        ctx.beginPath(); ctx.moveTo(pts[a].x, pts[a].y); ctx.lineTo(pts[b].x, pts[b].y); ctx.stroke();
+      });
+      ctx.fillStyle = 'rgba(255,255,255,0.9)';
+      pts.forEach((p) => { ctx.beginPath(); ctx.arc(p.x, p.y, 3, 0, Math.PI * 2); ctx.fill(); });
+
+      // Index fingertip is the cursor
+      const tip = pts[8];
+      if (!cursor.visible) { cursor.x = tip.x; cursor.y = tip.y; }
+      else {
+        cursor.x += (tip.x - cursor.x) * SMOOTHING;
+        cursor.y += (tip.y - cursor.y) * SMOOTHING;
+      }
+      cursor.visible = true;
+      pill.textContent = 'Hold your fingertip on a button until the ring fills.';
+    }
+
+    const hands = new Hands({
+      locateFile: (file) => 'https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4.1675469240/' + file
+    });
+    hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.6, minTrackingConfidence: 0.6 });
+    hands.onResults(onResults);
+
+    $('start').addEventListener('click', async () => {
+      const btn = $('start');
+      btn.disabled = true;
+      pill.textContent = 'Starting camera...';
+      try {
+        const camera = new Camera(video, {
+          onFrame: async () => { await hands.send({ image: video }); },
+          facingMode: FACING, width: 640, height: 480
+        });
+        await camera.start();
+        camOn = true;
+        cursor.visible = false;
+        $('startWrap').hidden = true;
+      } catch (err) {
+        btn.disabled = false;
+        pill.textContent = 'Camera blocked. Allow camera access, open this page over https in Chrome or Safari, then tap Start camera again.';
+      }
+    });
+
+    // Mouse/touch testing when the camera is off
+    window.addEventListener('pointermove', (e) => {
+      if (camOn) return;
+      cursor.x = e.clientX; cursor.y = e.clientY; cursor.visible = true;
+    });
+
+    buildKeys();
+    renderPlayer();
+    requestAnimationFrame(tick);
+  </script>
+</body>
+</html>
